@@ -33,8 +33,9 @@ PATCHER_BASE_DIR="/media/developer/apps/usr/palm/applications/$APP_ID"
 PATCHER_RESOURCES_DIR="$PATCHER_BASE_DIR/resources"
 SCRIPTS_DIR="$TOOLS_DIR/lib"
 
-# Store-installed apps live in cryptofs (writable as root). Apps preinstalled
-# in the read-only rootfs get a bind-mount overlay instead.
+# Store-installed apps live in cryptofs and sideloaded ones in /media/developer
+# (both writable as root). Apps preinstalled in the read-only rootfs get a
+# bind-mount overlay instead.
 TARGET_APP_ID=""
 TARGET_DIR=""
 TARGET_MODE=""
@@ -44,6 +45,11 @@ for candidate in $TARGET_IDS; do
     TARGET_APP_ID="$candidate"
     TARGET_DIR="/media/cryptofs/apps/usr/palm/applications/$candidate"
     TARGET_MODE="store"
+    break
+  elif [ -d "/media/developer/apps/usr/palm/applications/$candidate" ]; then
+    TARGET_APP_ID="$candidate"
+    TARGET_DIR="/media/developer/apps/usr/palm/applications/$candidate"
+    TARGET_MODE="developer"
     break
   elif [ -d "/usr/palm/applications/$candidate" ]; then
     TARGET_APP_ID="$candidate"
@@ -60,6 +66,8 @@ OVERLAY_DIR="/media/developer/$SERVICE_SLUG-overlay/$TARGET_APP_ID"
 USERSCRIPT_SRC="$PATCHER_RESOURCES_DIR/webOSUserScripts/userScript.js"
 USERSCRIPT_REL="webOSUserScripts/userScript.js"
 USERSCRIPT_MARK="$SERVICE_NAME user script"
+# Survives minification, so older (minified) builds are recognised as ours too.
+USERSCRIPT_GLOBAL="__$(echo "$SERVICE_SLUG" | tr 'a-z' 'A-Z')__"
 HOSTS_SRC="$PATCHER_RESOURCES_DIR/config/hosts.block"
 HOSTS_SYSTEM="/etc/hosts"
 HOSTS_MARK_BEGIN="# >>> $SERVICE_SLUG >>>"
@@ -75,7 +83,7 @@ require_root() {
 }
 
 require_target() {
-  [ -n "$TARGET_DIR" ] || die "$TARGET_NAME app not installed (looked for $TARGET_IDS in cryptofs and system apps)"
+  [ -n "$TARGET_DIR" ] || die "$TARGET_NAME app not installed (looked for $TARGET_IDS in store, developer and system apps)"
   # User scripts are only loaded by WebAppManager, i.e. for "type":"web" apps.
   grep -q '"type"[[:space:]]*:[[:space:]]*"web"' "$TARGET_DIR/appinfo.json" 2>/dev/null ||
     die "$TARGET_APP_ID is not a web app, the user script would not load"

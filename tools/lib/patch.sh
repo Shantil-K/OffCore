@@ -32,14 +32,24 @@ mount_overlay() {
   log "Mounted overlay on $TARGET_DIR_SYSTEM"
 }
 
+# True when the file is a user script of this service (any version).
+is_own_script() {
+  [ -f "$1" ] && { grep -qF "$USERSCRIPT_MARK" "$1" || grep -qF "$USERSCRIPT_GLOBAL" "$1"; } 2>/dev/null
+}
+
 patch_userscript() {
   dir="$(effective_dir)"
   dst="$dir/$USERSCRIPT_REL"
   [ -f "$USERSCRIPT_SRC" ] || die "user script missing: $USERSCRIPT_SRC"
   mkdir -p "$dir/webOSUserScripts" || die "mkdir failed: $dir/webOSUserScripts"
 
+  # A backup of one of our own older builds is not worth restoring.
+  if is_own_script "$dst.bak"; then
+    rm -f "$dst.bak"
+    log "Removed stale backup of an older $SERVICE_NAME build"
+  fi
   # Keep a foreign user script (e.g. from another mod) so unpatch can restore it.
-  if [ -f "$dst" ] && ! grep -q "$USERSCRIPT_MARK" "$dst" 2>/dev/null; then
+  if [ -f "$dst" ] && ! is_own_script "$dst"; then
     [ -f "$dst.bak" ] || cp "$dst" "$dst.bak"
     log "Backed up existing user script"
   fi
@@ -53,6 +63,7 @@ patch_userscript() {
 unpatch_userscript() {
   dir="$(effective_dir)"
   dst="$dir/$USERSCRIPT_REL"
+  is_own_script "$dst.bak" && rm -f "$dst.bak"
   if [ -f "$dst.bak" ]; then
     cat "$dst.bak" > "$dst" && rm -f "$dst.bak"
     log "Restored previous user script"

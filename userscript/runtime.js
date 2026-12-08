@@ -10,7 +10,7 @@
  *
  *   OffCore.run({
  *     name: 'ZeeOff', version: '0.1.0',     // shown in toast / logs
- *     global: '__ZEEOFF__',                  // window debug handle
+ *     global: '__ZEEOFF__',                  // optional, defaults to __<SLUG>__
  *     pages: /(^|\.)zee5\.com$/,             // hostnames to act on
  *     telemetry: /conviva\.com|.../,         // answered with an empty 204
  *     block: /dai\.google\.com/,             // failed like a network error
@@ -88,7 +88,7 @@ var OffCore = (function () {
 
   function run(svc) {
     var win = window;
-    var G = svc.global || '__OFFCORE__';
+    var G = svc.global || (typeof SERVICE_GLOBAL === 'string' ? SERVICE_GLOBAL : '__OFFCORE__');
     if (win[G]) return win[G];
 
     var stats = { json: 0, text: 0, xml: 0, blocked: 0, telemetry: 0 };

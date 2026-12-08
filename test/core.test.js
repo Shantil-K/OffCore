@@ -20,6 +20,7 @@ const CORE = path.join(__dirname, '..');
   assert.strictEqual(api.version, '1.2.3');
   assert(t.src.indexOf('TestOff user script 1.2.3') > 0, 'user script marker present');
   assert(t.src.indexOf("version: '" + CORE_VERSION + "'") > 0, 'core version substituted');
+  assert(t.src.indexOf('var SERVICE_GLOBAL = "__TESTOFF__";') > 0, 'global injected');
 
   // JSON rule through XHR (text), XHR (json) and fetch
   let x = t.xhr('GET', 'https://api.test.example/play?id=1', { text: { a: 1, adBreaks: [1, 2], n: { adBreaks: [3] } } });
@@ -108,6 +109,38 @@ const CORE = path.join(__dirname, '..');
     'probe', st], { encoding: 'utf8', env: Object.assign({}, process.env) });
   assert.strictEqual(probe.trim(),
     'testoff|com.testoff.patcher|com.test.app|50-custom-testoff|TestOff user script|# >>> testoff >>>');
+
+  // patch.sh backup handling: foreign scripts are kept, our own old builds
+  // (also minified ones without the header comment) are not.
+  const tgt = fs.mkdtempSync(path.join(os.tmpdir(), 'offcore-tgt-'));
+  const us = path.join(tgt, 'webOSUserScripts');
+  const sh = function (fn) {
+    return execFileSync('sh', ['-c',
+      'TOOLS_DIR="$1/tools"; . "$1/tools/lib/common.sh"; . "$1/tools/lib/patch.sh"; ' +
+      'TARGET_DIR="$2"; TARGET_MODE=store; USERSCRIPT_SRC="$1/resources/webOSUserScripts/userScript.js"; ' + fn,
+      'sh', st, tgt], { encoding: 'utf8' });
+  };
+  const read = function (f) { return fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : null; };
+  const ours = fs.readFileSync(path.join(st, 'resources/webOSUserScripts/userScript.js'), 'utf8');
+  fs.mkdirSync(us);
+  fs.writeFileSync(path.join(us, 'userScript.js'), '/* other mod */');
+  sh('patch_userscript; patch_userscript');
+  assert.strictEqual(read(path.join(us, 'userScript.js')), ours);
+  assert.strictEqual(read(path.join(us, 'userScript.js.bak')), '/* other mod */', 'foreign script backed up once');
+  sh('unpatch_userscript');
+  assert.strictEqual(read(path.join(us, 'userScript.js')), '/* other mod */', 'foreign script restored');
+  assert.strictEqual(read(path.join(us, 'userScript.js.bak')), null);
+  // minified old build of ours + stale backup of ours
+  fs.writeFileSync(path.join(us, 'userScript.js'), '!function(){if(!window.__TESTOFF__){}}();');
+  fs.writeFileSync(path.join(us, 'userScript.js.bak'), '!function(){window.__TESTOFF__={}}();');
+  sh('patch_userscript');
+  assert.strictEqual(read(path.join(us, 'userScript.js')), ours);
+  assert.strictEqual(read(path.join(us, 'userScript.js.bak')), null, 'own old builds are not backed up');
+  fs.writeFileSync(path.join(us, 'userScript.js.bak'), '!function(){window.__TESTOFF__={}}();');
+  sh('unpatch_userscript');
+  assert(!fs.existsSync(path.join(us, 'userScript.js')) && !fs.existsSync(path.join(us, 'userScript.js.bak')),
+    'unpatch removes ours instead of restoring an old build');
+  fs.rmSync(tgt, { recursive: true, force: true });
 
   // patchctl refuses to run without root (hbchannel exec runs it as root)
   const res = require('child_process').spawnSync('sh', [path.join(st, 'tools', 'patchctl.sh'), 'status'], { encoding: 'utf8' });

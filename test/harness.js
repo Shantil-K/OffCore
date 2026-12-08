@@ -106,7 +106,7 @@ function load(serviceDir, opts) {
   win.window = win;
   vm.runInNewContext(src, win, { filename: path.join(serviceDir, 'userScript.js') });
 
-  const api = win[svc.global || ('__' + svc.slug.toUpperCase() + '__')] ||
+  const api = win['__' + svc.slug.toUpperCase() + '__'] ||
     Object.keys(win).map(function (k) { return win[k]; })
       .filter(function (v) { return v && v.internal && v.stats; })[0];
 

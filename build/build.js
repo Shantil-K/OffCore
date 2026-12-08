@@ -41,6 +41,10 @@ function buildUserScript(dir) {
   const runtime = fs.readFileSync(path.join(CORE, 'userscript', 'runtime.js'), 'utf8')
     .split('{{OFFCORE_VERSION}}').join(CORE_VERSION);
   const rules = fs.readFileSync(path.join(dir, 'userscript', 'rules.js'), 'utf8');
+  // tools/lib/common.sh recognises the service's scripts by this global.
+  const global = '__' + svc.slug.toUpperCase() + '__';
+  const m = rules.match(/global:\s*'([^']*)'/);
+  if (m && m[1] !== global) throw new Error('rules.js: global must be ' + global + ' (got ' + m[1] + ')');
   return [
     '/* ' + svc.name + ' user script ' + svc.version + ' for the ' + svc.target.name +
       ' webOS app, built with OffCore ' + CORE_VERSION + '.',
@@ -49,6 +53,7 @@ function buildUserScript(dir) {
     '(function () {',
     "'use strict';",
     'var SERVICE_VERSION = ' + JSON.stringify(svc.version) + ';',
+    'var SERVICE_GLOBAL = ' + JSON.stringify(global) + ';',
     runtime,
     rules,
     '})();',
