@@ -50,7 +50,7 @@ LICENSE  README.md  development/NOTES.md
 
 ```json
 {
-  "id": "com.foooff.patcher",
+  "id": "io.github.shantil-k.foooff",
   "name": "FooOff",
   "slug": "foooff",
   "version": "0.1.0",
@@ -65,6 +65,12 @@ LICENSE  README.md  development/NOTES.md
 
 `target.appIds` is a list: the first installed one is patched (some apps use
 different ids per region or firmware). `help` is HTML shown in the Get Help popup.
+
+`id` must be reverse-DNS under a domain you own, or under your GitHub namespace
+(`io.github.<username>.<app>`, lowercase), with at least three segments: the
+[webosbrew apps-repo](https://github.com/webosbrew/apps-repo/blob/main/AGENTS.md) rejects anything
+else. Pick it before the first release: a TV matches installed apps by id, so changing it later
+installs a second copy.
 
 ### userscript/rules.js
 
