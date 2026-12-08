@@ -4,12 +4,12 @@
 > Forked from [AmazOff](https://github.com/azoffshowy/AmazOff) by azoffshowy.
 
 OffCore holds everything the "…Off" patchers have in common. A service repo
-(ZeeOff, MaxOff, …) only adds what is specific to one streaming app:
+(HotsOff, DisnOff, ZeeOff, MaxOff, …) only adds what is specific to one streaming app:
 
 | OffCore (this repo) | Service repo |
 |---|---|
 | TV UI: start/stop, autostart, log, help (`app/`) | `service.json`: name, ids, target app ids, help text |
-| Root scripts: install user script, overlay for system apps, hosts block, autostart (`tools/`) | `userscript/rules.js`: what to rewrite / block |
+| Root scripts: install user script into store, sideloaded or (via overlay) system apps, hosts block, autostart (`tools/`) | `userscript/rules.js`: what to rewrite / block |
 | User script runtime: XHR / fetch / sendBeacon hooks, JSON + text rewriting, VAST/VMAP emptying, telemetry block, CSS, toast (`userscript/runtime.js`) | `hosts.block`, `theme.css`, `assets/` (logo) |
 | Build to IPK + Homebrew Channel manifest (`build/build.js`), logo generator (`build/make_logo.py`) | `tests/*.test.js` using `core/test/harness.js` |
 | Reusable GitHub workflow (`.github/workflows/service.yml`) | 10-line `.github/workflows/build.yml` |
@@ -32,6 +32,8 @@ stream URLs from a playback response so the player falls back to the clean strea
 
 | Service | Patches | Repo |
 |---|---|---|
+| HotsOff | Hotstar (`hotstar`) | [Shantil-K/HotsOff](https://github.com/Shantil-K/HotsOff) |
+| DisnOff | Disney+ (`com.disney.disneyplus-prod`) | [Shantil-K/DisnOff](https://github.com/Shantil-K/DisnOff) |
 | ZeeOff | ZEE5 (`com.zee5.app`) | [Shantil-K/ZeeOff](https://github.com/Shantil-K/ZeeOff) |
 | MaxOff | HBO Max (`com.wbd.stream`) | [Shantil-K/MaxOff](https://github.com/Shantil-K/MaxOff) |
 
