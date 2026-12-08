@@ -1,0 +1,71 @@
+# Reusable workflow for OffCore service repos (OffCore checked out at ./core as
+# a git submodule). Call it from the service repo:
+#
+#   jobs:
+#     build:
+#       uses: Shantil-K/OffCore/.github/workflows/service.yml@main
+#       permissions:
+#         contents: write
+#
+# It tests the user script, builds the IPK + Homebrew Channel manifest, uploads
+# them as an artifact and, for a tag vX.Y.Z matching service.json, publishes a
+# GitHub release.
+name: OffCore service build
+
+on:
+  workflow_call:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Check shell scripts
+        run: for f in core/tools/*.sh core/tools/lib/*.sh; do sh -n "$f"; done
+
+      - name: Test OffCore
+        run: node core/test/core.test.js
+
+      - name: Test service rules
+        run: for t in tests/*.test.js; do node "$t"; done
+
+      - name: Check version matches tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          v=$(node -p "require('./service.json').version")
+          if [ "v$v" != "${GITHUB_REF_NAME}" ]; then
+            echo "service.json version ($v) does not match tag ${GITHUB_REF_NAME}"
+            exit 1
+          fi
+
+      - name: Install webOS CLI
+        run: npm install -g @webos-tools/cli@3.2.6
+
+      - name: Build IPK
+        run: node core/build/build.js --out dist
+
+      - name: Upload IPK
+        uses: actions/upload-artifact@v4
+        with:
+          name: ipk
+          path: |
+            dist/*.ipk
+            dist/*.manifest.json
+
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/*.ipk
+            dist/*.manifest.json
+          generate_release_notes: true

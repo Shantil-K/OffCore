@@ -1,0 +1,12 @@
+{
+  "id": "com.testoff.patcher",
+  "name": "TestOff",
+  "slug": "testoff",
+  "version": "1.2.3",
+  "description": "OffCore test fixture",
+  "repo": "https://github.com/example/TestOff",
+  "iconColor": "#101010",
+  "hostsLabel": "test",
+  "target": { "name": "Test App", "appIds": ["com.test.app", "testapp"] },
+  "help": "Scope: test only."
+}

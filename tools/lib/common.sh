@@ -1,59 +1,72 @@
 #!/bin/sh
-BASE="/tmp/patcher"
-LOGS_BASE_DIR="$BASE/logs"
+# OffCore shared shell helpers. Service-specific values come from
+# tools/service.conf, which OffCore's build generates from service.json:
+#   SERVICE_NAME   display name, e.g. "ZeeOff"
+#   SERVICE_SLUG   lowercase id used for paths/markers, e.g. "zeeoff"
+#   APP_ID         patcher app id, e.g. "com.zeeoff.patcher"
+#   TARGET_NAME    patched app display name, e.g. "ZEE5"
+#   TARGET_IDS     space separated candidate app ids of the patched app
+#   HOSTS_LABEL    what the hosts block is about, for the log
+
+# The caller sets TOOLS_DIR (the tools/ folder of the installed patcher).
+[ -n "$TOOLS_DIR" ] && [ -f "$TOOLS_DIR/service.conf" ] || { echo "OffCore: TOOLS_DIR not set" >&2; exit 1; }
+# shellcheck source=/dev/null
+. "$TOOLS_DIR/service.conf"
+
+BASE="/tmp/$SERVICE_SLUG"
 LOG="$BASE/patcher.log"
 
-mkdir -m 777 -p "$LOGS_BASE_DIR"
+mkdir -m 777 -p "$BASE"
 
 log() {
-  if [ ! -f "$LOG" ]; then
-    : > $LOG
-  fi
+  [ -f "$LOG" ] || : > "$LOG"
   echo "$(date +%H:%M:%S) $*" >> "$LOG"
 }
 
 die() {
   log "ERROR: $*"
-  echo "$(cat $LOG)"
+  cat "$LOG"
   exit 1
 }
 
-
-APP_ID="com.amazoff.patcher"
-TARGET_APP_NAME="amazon"
-APP_NAME_AMAZON="amazon"
-APP_NAME_LOVEFILM="lovefilm"
-TARGET_BASE_DIR="/media/cryptofs/apps/usr/palm/applications"
-TOASTFIX=""
-
-if [ -d "$TARGET_BASE_DIR/$APP_NAME_AMAZON" ]; then
-    TARGET_APP_NAME="$APP_NAME_AMAZON"
-elif [ -d "$TARGET_BASE_DIR/$APP_NAME_LOVEFILM" ]; then
-    TARGET_APP_NAME="$APP_NAME_LOVEFILM"
-    TOASTFIX="-a \"$APP_ID\""
-else
-    die "No target app found"
-fi
-
-TARGET_DIR="$TARGET_BASE_DIR/$TARGET_APP_NAME"
 PATCHER_BASE_DIR="/media/developer/apps/usr/palm/applications/$APP_ID"
-PATCHER_RESOURCES_DIR="$PATCHER_BASE_DIR/resources/$TARGET_APP_NAME"
-LOG_MON="$LOGS_BASE_DIR/monitor.log"
-CONFIGS_DIR="$PATCHER_RESOURCES_DIR/config"
-CERT_DIR="$PATCHER_RESOURCES_DIR/tls"
-TOOLS_DIR="$PATCHER_BASE_DIR/tools"
+PATCHER_RESOURCES_DIR="$PATCHER_BASE_DIR/resources"
 SCRIPTS_DIR="$TOOLS_DIR/lib"
-NGINX_BIN="$TOOLS_DIR/nginx/nginx"
-NGINX_CONF="$CONFIGS_DIR/nginx.conf"
-NGINX_PID="$BASE/nginx.pid"
-NGINX_LOG="$LOGS_BASE_DIR/nginx.log"
-NGINX_ACCESS_LOG="$LOGS_BASE_DIR/access.log"
-MITM_BIN="$TOOLS_DIR/mitm/mitm"
-MITM_PID="$LOGS_BASE_DIR/mitm.pid"
-MITM_LOG="$LOGS_BASE_DIR/mitm.log"
-AUTOSTART_ENTRY="50-custom-amazoff"
-AUTOSTART_SCRIPT="$TOOLS_DIR/autostart.sh"
 
+# Store-installed apps live in cryptofs (writable as root). Apps preinstalled
+# in the read-only rootfs get a bind-mount overlay instead.
+TARGET_APP_ID=""
+TARGET_DIR=""
+TARGET_MODE=""
+TARGET_DIR_SYSTEM=""
+for candidate in $TARGET_IDS; do
+  if [ -d "/media/cryptofs/apps/usr/palm/applications/$candidate" ]; then
+    TARGET_APP_ID="$candidate"
+    TARGET_DIR="/media/cryptofs/apps/usr/palm/applications/$candidate"
+    TARGET_MODE="store"
+    break
+  elif [ -d "/usr/palm/applications/$candidate" ]; then
+    TARGET_APP_ID="$candidate"
+    TARGET_DIR="/usr/palm/applications/$candidate"
+    TARGET_MODE="system"
+    break
+  fi
+done
+# Not installed: keep the first id so status output stays meaningful.
+[ -n "$TARGET_APP_ID" ] || TARGET_APP_ID="${TARGET_IDS%% *}"
+TARGET_DIR_SYSTEM="/usr/palm/applications/$TARGET_APP_ID"
+OVERLAY_DIR="/media/developer/$SERVICE_SLUG-overlay/$TARGET_APP_ID"
+
+USERSCRIPT_SRC="$PATCHER_RESOURCES_DIR/webOSUserScripts/userScript.js"
+USERSCRIPT_REL="webOSUserScripts/userScript.js"
+USERSCRIPT_MARK="$SERVICE_NAME user script"
+HOSTS_SRC="$PATCHER_RESOURCES_DIR/config/hosts.block"
+HOSTS_SYSTEM="/etc/hosts"
+HOSTS_MARK_BEGIN="# >>> $SERVICE_SLUG >>>"
+HOSTS_MARK_END="# <<< $SERVICE_SLUG <<<"
+
+AUTOSTART_ENTRY="50-custom-$SERVICE_SLUG"
+AUTOSTART_SCRIPT="$TOOLS_DIR/autostart.sh"
 
 require_root() {
   if [ "$(id -u 2>/dev/null)" != "0" ]; then
@@ -61,47 +74,20 @@ require_root() {
   fi
 }
 
-toast() {
-  luna-send -n 1 $TOASTFIX luna://com.webos.notification/createToast \
-    "{\"message\":\"$1\", \"iconUrl\":\"$PATCHER_BASE_DIR/amazoff.png\", \"sourceId\":\"$APP_ID\"}" >/dev/null 2>&1
+require_target() {
+  [ -n "$TARGET_DIR" ] || die "$TARGET_NAME app not installed (looked for $TARGET_IDS in cryptofs and system apps)"
+  # User scripts are only loaded by WebAppManager, i.e. for "type":"web" apps.
+  grep -q '"type"[[:space:]]*:[[:space:]]*"web"' "$TARGET_DIR/appinfo.json" 2>/dev/null ||
+    die "$TARGET_APP_ID is not a web app, the user script would not load"
 }
 
-daemonize() {
-  log_daemon="$1"; shift
-  echo "starting daemonize pid=$$" > $log_daemon
+toast() {
+  luna-send -n 1 -a "$APP_ID" luna://com.webos.notification/createToast \
+    "{\"message\":\"$1\", \"iconUrl\":\"$PATCHER_BASE_DIR/icon.png\", \"sourceId\":\"$APP_ID\"}" >/dev/null 2>&1
+}
 
-  if command -v setsid >/dev/null 2>&1; then
-    echo "starting daemonize with setsid" >> $log_daemon
-    setsid sh -c '
-      log_daemon="$1"; shift
-      exec </dev/null >>"$log_daemon" 2>&1
-      echo "daemonize entered pid=$$" >&2
-      # close all inherited fds except 0/1/2
-      for fdpath in /proc/$$/fd/*; do
-        fd="${fdpath##*/}"
-        case "$fd" in
-          0|1|2) ;;
-          *) eval "exec ${fd}>&- ${fd}<&-" ;;
-        esac
-      done
-      echo "daemonize will now exec" >&2
-      exec "$@"
-    ' sh "$log_daemon" "$@" &
-  else
-    echo "starting daemonize with nohup" >> $log_daemon
-    nohup sh -c '
-      log_daemon="$1"; shift
-      exec </dev/null >>"$log_daemon" 2>&1
-      echo "daemonize entered pid=$$" >&2
-      for fdpath in /proc/$$/fd/*; do
-        fd="${fdpath##*/}"
-        case "$fd" in
-          0|1|2) ;;
-          *) eval "exec ${fd}>&- ${fd}<&-" ;;
-        esac
-      done
-      echo "daemonize will now exec" >&2
-      exec "$@"
-    ' sh "$log_daemon" "$@" &
-  fi
+close_target_app() {
+  luna-send -n 1 luna://com.webos.applicationManager/closeByAppId \
+    "{\"id\":\"$TARGET_APP_ID\"}" >/dev/null 2>&1 && log "Closed running $TARGET_APP_ID app"
+  return 0
 }

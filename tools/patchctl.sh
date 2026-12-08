@@ -1,130 +1,69 @@
 #!/bin/sh
-DIR="$(dirname "$0")"
-. "$DIR/lib/common.sh"
-. "$DIR/lib/netshim.sh"
-. "$DIR/lib/patch.sh"
-. "$DIR/lib/monitor.sh"
+# OffCore patch controller: start|stop|status|autostart_toggle.
+# Prints the state JSON read by app.core.js.
+TOOLS_DIR="$(cd "$(dirname "$0")" && pwd)"
+. "$TOOLS_DIR/lib/common.sh"
+. "$TOOLS_DIR/lib/patch.sh"
 
 require_root
 
 SERVICESTATE="unknown"
-setServiceState(){
-  if [ "$TARGET_APP_NAME" = "$APP_NAME_LOVEFILM" ]; then
-    if is_lovefilm_patched; then
-      SERVICESTATE="running"
-    elif [ "${1:-}" = "start" ]; then
-      SERVICESTATE="error"
-    else
-      SERVICESTATE="stopped"
-    fi
+setServiceState() {
+  if is_patched; then
+    SERVICESTATE="running"
+  elif [ "${1:-}" = "start" ]; then
+    SERVICESTATE="error"
   else
-    if monitor_running && netshim_running; then
-      SERVICESTATE="running"
-    elif [ "${1:-}" = "start" ]; then
-      SERVICESTATE="error"
-    else
-      SERVICESTATE="stopped"
-    fi
+    SERVICESTATE="stopped"
   fi
 }
 
 AUTOSTART_ENABLED="false"
-setAutostartState(){
-if [ -f "/var/lib/webosbrew/init.d/$AUTOSTART_ENTRY" ]; then
-  AUTOSTART_ENABLED="true"
-else
-  AUTOSTART_ENABLED="false"
-fi
+setAutostartState() {
+  if [ -e "/var/lib/webosbrew/init.d/$AUTOSTART_ENTRY" ]; then
+    AUTOSTART_ENABLED="true"
+  else
+    AUTOSTART_ENABLED="false"
+  fi
 }
 
-printState(){
-  echo -n "{\"state\":{\"autostart\":${AUTOSTART_ENABLED:-},\"logs\":\"$(base64 < "$LOG" | tr -d '\n')\", \"service\":\"$SERVICESTATE\"}}"
+printState() {
+  echo -n "{\"state\":{\"autostart\":${AUTOSTART_ENABLED:-false},\"logs\":\"$(base64 < "$LOG" | tr -d '\n')\", \"service\":\"$SERVICESTATE\", \"target\":\"$TARGET_APP_ID\"}}"
 }
 
 case "$1" in
   start)
     : > "$LOG"
-    if [ "$TARGET_APP_NAME" = "$APP_NAME_LOVEFILM" ]; then
-      do_patch_lovefilm
-    else
-      log "starting network inject"
-      do_patch
-      netshim_start_nginx
-      monitor_start
-      if monitor_running && netshim_running; then
-        log "Start successful"
-      else
-        log "Start failed"
-      fi
-    fi
+    do_patch
     ;;
   stop)
     : > "$LOG"
-    if [ "$TARGET_APP_NAME" = "$APP_NAME_LOVEFILM" ]; then
-      do_unpatch_lovefilm
-    else
-      log "stopping network inject"
-      monitor_stop
-      netshim_stop_nginx
-      netshim_stop_mitm
-      log "Stop successful"
-    fi
-    ;;
-  debug)
-    : > "$LOG"
-    #broken on lovefilm
-    log "starting debug setup"
-    do_patch
-    patch_debug_conf
-    patch_debug_certs
-    netshim_start_nginx
-    netshim_start_mitm
-    monitor_start
-    log "Debug start successful"
-    ;;
-  patch)
-    : > "$LOG"
-    #broken on lovefilm
-    log "starting patch routine"
-    do_patch
-    ;;
-  unpatch)
-    : > "$LOG"
-    #broken on lovefilm
-    log "starting unpatch routine"
     do_unpatch
     ;;
   status)
     : > "$LOG"
-    monitor_status_log
-    netshim_status_log
     patch_status_log
     ;;
   autostart_toggle)
     : > "$LOG"
     setAutostartState
-    if [ "${AUTOSTART_ENABLED:-}" = "true" ]; then
-      rm -rf "/var/lib/webosbrew/init.d/$AUTOSTART_ENTRY" >>"$LOG" 2>&1 && log "Removed Autostart"
+    if [ "$AUTOSTART_ENABLED" = "true" ]; then
+      rm -f "/var/lib/webosbrew/init.d/$AUTOSTART_ENTRY" >>"$LOG" 2>&1 && log "Removed Autostart"
     else
       mkdir -p /var/lib/webosbrew/init.d && ln -sf "$AUTOSTART_SCRIPT" "/var/lib/webosbrew/init.d/$AUTOSTART_ENTRY" >>"$LOG" 2>&1 && log "Set Autostart"
     fi
     ;;
   *)
-    echo "usage: patchctl.sh start|stop|debug|patch|unpatch|status" >> "$LOG"
+    : > "$LOG"
+    log "usage: patchctl.sh start|stop|status|autostart_toggle"
+    setServiceState
+    setAutostartState
+    printState
     exit 1
     ;;
 esac
+
 setServiceState "${1:-}"
 setAutostartState
 printState
-if [ "$SERVICESTATE" = "error" ];then
-  if [ "$TARGET_APP_NAME" = "$APP_NAME_LOVEFILM" ]; then
-    do_unpatch_lovefilm
-  else
-    #recover partial start
-    monitor_stop
-    netshim_stop_nginx
-    netshim_stop_mitm
-  fi
-fi
 exit 0

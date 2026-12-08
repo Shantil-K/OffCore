@@ -1,181 +1,151 @@
 #!/bin/sh
-TARGET_CERT_DIR="$TARGET_DIR/bin/certs"
-TARGET_CERT_DIR_LOVEFILM="$TARGET_DIR/plugins/com.amazon.ignition.framework.network/static/0.6.5/certs/ca-certs"
-TARGET_CONF_LOVEFILM="$TARGET_DIR/plugins/com.amazon.ignition.framework.core/static/0.22.11/ignition-config.txt"
-TARGET_CHUNK_LOVEFILM="$TARGET_DIR/plugins/com.amazon.ignition.app.stark/var/chunks-cache/chunk-0.js"
-CERT_NAME="fe1de658.0"
-HOSTS_JAIL="/mnt/lg/user/var/palm/jail/$TARGET_APP_NAME/etc/hosts"
-HOSTS_SYSTEM="/etc/hosts"
-HOST_ENTRY="127.0.0.1 cloudfront.xp-assets.aiv-cdn.net"
-HOST_ENTRY_V6="::1 cloudfront.xp-assets.aiv-cdn.net"
+# OffCore: installs / removes the service user script inside the target app
+# folder, plus an optional /etc/hosts block.
 
-patch_cert_pin() {
-  if [ -d  $TARGET_CERT_DIR ]; then
-    if [ ! -f "$TARGET_CERT_DIR/$CERT_NAME" ]; then
-      cp "$CERT_DIR/$CERT_NAME" "$TARGET_CERT_DIR/$CERT_NAME"
-      chmod 755 "$TARGET_CERT_DIR/$CERT_NAME" 2>/dev/null || true
-      log "Placed CA cert"
-    else
-      log "CA already in place"
-    fi
-  elif [ -d  $TARGET_CERT_DIR_LOVEFILM ]; then
-    if [ ! -f "$TARGET_CERT_DIR_LOVEFILM/$CERT_NAME" ]; then
-      cp "$CERT_DIR/$CERT_NAME" "$TARGET_CERT_DIR_LOVEFILM/$CERT_NAME"
-      chmod 755 "$TARGET_CERT_DIR_LOVEFILM/$CERT_NAME" 2>/dev/null || true
-      log "Placed CA cert for lovefilm"
-    else
-      log "CA already in place"
-    fi
+overlay_mounted() {
+  grep -q " $TARGET_DIR_SYSTEM " /proc/mounts 2>/dev/null
+}
+
+# Directory we actually write into.
+effective_dir() {
+  if [ "$TARGET_MODE" = "system" ]; then
+    echo "$OVERLAY_DIR"
   else
-    die "No cert directory found!"
+    echo "$TARGET_DIR"
   fi
 }
 
-patch_lovefilm_conf(){
-  [ -f "$TARGET_CONF_LOVEFILM.bak" ] || cp "$TARGET_CONF_LOVEFILM" "$TARGET_CONF_LOVEFILM.bak" 2>/dev/null
-  cat "$CONFIGS_DIR/ignition-config.txt" > "$TARGET_CONF_LOVEFILM"
+prepare_overlay() {
+  if overlay_mounted; then
+    log "Overlay already mounted on $TARGET_DIR_SYSTEM"
+    return 0
+  fi
+  log "$TARGET_NAME is a system app, creating bind-mount overlay"
+  rm -rf "$OVERLAY_DIR" 2>/dev/null
+  mkdir -p "$OVERLAY_DIR" || die "mkdir failed: $OVERLAY_DIR"
+  cp -a "$TARGET_DIR_SYSTEM/." "$OVERLAY_DIR/" || die "copy to overlay failed"
 }
 
-patch_lovefilm_chunk(){
-  [ -f "$TARGET_CHUNK_LOVEFILM.bak" ] || cp "$TARGET_CHUNK_LOVEFILM" "$TARGET_CHUNK_LOVEFILM.bak" 2>/dev/null
-  cat "$PATCHER_RESOURCES_DIR/patch/chunk-0.js" > "$TARGET_CHUNK_LOVEFILM"
+mount_overlay() {
+  overlay_mounted && return 0
+  mount --bind "$OVERLAY_DIR" "$TARGET_DIR_SYSTEM" || die "bind mount failed"
+  log "Mounted overlay on $TARGET_DIR_SYSTEM"
 }
 
-patch_default_conf(){
-  [ -f "$TARGET_DIR/default_config.json.bak" ] || cp "$TARGET_DIR/default_config.json" "$TARGET_DIR/default_config.json.bak" 2>/dev/null
-  cat "$CONFIGS_DIR/default_config.json" > "$TARGET_DIR/default_config.json"
+patch_userscript() {
+  dir="$(effective_dir)"
+  dst="$dir/$USERSCRIPT_REL"
+  [ -f "$USERSCRIPT_SRC" ] || die "user script missing: $USERSCRIPT_SRC"
+  mkdir -p "$dir/webOSUserScripts" || die "mkdir failed: $dir/webOSUserScripts"
+
+  # Keep a foreign user script (e.g. from another mod) so unpatch can restore it.
+  if [ -f "$dst" ] && ! grep -q "$USERSCRIPT_MARK" "$dst" 2>/dev/null; then
+    [ -f "$dst.bak" ] || cp "$dst" "$dst.bak"
+    log "Backed up existing user script"
+  fi
+
+  cat "$USERSCRIPT_SRC" > "$dst" || die "write failed: $dst"
+  chmod 755 "$dir/webOSUserScripts" 2>/dev/null
+  chmod 644 "$dst" 2>/dev/null
+  log "Installed user script: $dst"
 }
 
-patch_debug_conf(){
-  [ -f "$TARGET_DIR/default_config.json.bak" ] || cp "$TARGET_DIR/default_config.json" "$TARGET_DIR/default_config.json.bak" 2>/dev/null
-  cat "$CONFIGS_DIR/default_config_debug.json" > "$TARGET_DIR/default_config.json"
-  log "Patched Debug config"
-  mkdir -m 777 -p "$TARGET_DIR/logs" 2>/dev/null || true
+unpatch_userscript() {
+  dir="$(effective_dir)"
+  dst="$dir/$USERSCRIPT_REL"
+  if [ -f "$dst.bak" ]; then
+    cat "$dst.bak" > "$dst" && rm -f "$dst.bak"
+    log "Restored previous user script"
+  elif [ -f "$dst" ]; then
+    rm -f "$dst"
+    rmdir "$dir/webOSUserScripts" 2>/dev/null
+    log "Removed user script"
+  fi
 }
 
-patch_debug_certs(){
-  cp -r "$TOOLS_DIR/mitm/certcache" "$LOGS_BASE_DIR" 2>/dev/null || true
-  log "Preload certs"
+is_patched() {
+  [ -n "$TARGET_DIR" ] || return 1
+  # Check through the real app path so a missing overlay mount reads as unpatched.
+  cmp -s "$TARGET_DIR/$USERSCRIPT_REL" "$USERSCRIPT_SRC"
 }
 
-patch_hosts(){
-  patch_hosts_helper "$HOSTS_SYSTEM"
-  log "Patched system hosts"
-  patch_hosts_helper "$HOSTS_JAIL"
-  log "Patched jail hosts"
+# ---- hosts block (best effort, /etc/hosts may be read-only) ----
+patch_hosts() {
+  [ -f "$HOSTS_SRC" ] || { log "No hosts block list, skipping"; return 0; }
+  unpatch_hosts quiet
+  {
+    echo "$HOSTS_MARK_BEGIN"
+    grep -v '^[[:space:]]*#' "$HOSTS_SRC" | grep -v '^[[:space:]]*$'
+    echo "$HOSTS_MARK_END"
+  } >> "$HOSTS_SYSTEM" 2>/dev/null && log "Blocked $HOSTS_LABEL hosts" || log "Could not write $HOSTS_SYSTEM (skipped)"
 }
 
-unpatch_hosts(){
-  unpatch_hosts_helper "$HOSTS_SYSTEM"
-  log "Unpatched system hosts"
-  unpatch_hosts_helper "$HOSTS_JAIL" 
-  log "Unpatched jail hosts"
-}
-
-patch_hosts_helper() {
-  f="$1"
-  d="$(dirname "$f")"
-
-  mkdir -p "$d" || die "mkdir failed: $d"
-  [ -f "$f" ] || : >"$f" || die "create failed: $f"
-
-  awk -v line="$HOST_ENTRY" '
-    $0 == line { found=1 }
-    END { exit (found ? 0 : 1) }
-  ' "$f" || printf '\n%s\n' "$HOST_ENTRY" >>"$f"
-
-  awk -v line="$HOST_ENTRY_V6" '
-    $0 == line { found=1 }
-    END { exit (found ? 0 : 1) }
-  ' "$f" || printf '\n%s\n' "$HOST_ENTRY_V6" >>"$f"
-}
-
-unpatch_hosts_helper() {
-  f="$1"
-  [ -f "$f" ] || die "hosts missing: $f"
-
-  tmp="/tmp/hosts.tmp.$$"
-  awk -v line="$HOST_ENTRY" '$0 != line { print }' "$f" >"$tmp" || die "write tmp failed: $tmp"
-  awk -v line="$HOST_ENTRY_V6" '$0 != line { print }' "$f" >"$tmp" || die "write tmp failed: $tmp"
-  cat "$tmp" > "$f" || { rm -f "$tmp"; die "replace failed: $f"; }
+unpatch_hosts() {
+  [ -f "$HOSTS_SYSTEM" ] || return 0
+  grep -qF "$HOSTS_MARK_BEGIN" "$HOSTS_SYSTEM" || return 0
+  tmp="/tmp/hosts.$SERVICE_SLUG.$$"
+  awk -v b="$HOSTS_MARK_BEGIN" -v e="$HOSTS_MARK_END" '
+    $0 == b { skip=1; next }
+    $0 == e { skip=0; next }
+    !skip { print }
+  ' "$HOSTS_SYSTEM" > "$tmp" && cat "$tmp" > "$HOSTS_SYSTEM"
+  rm -f "$tmp"
+  [ "${1:-}" = "quiet" ] || log "Removed $HOSTS_LABEL hosts block"
 }
 
 do_patch() {
   require_root
-  log "patching target=$TARGET_DIR"
-  patch_default_conf
-  patch_cert_pin
+  require_target
+  log "patching $TARGET_APP_ID: dir=$TARGET_DIR mode=$TARGET_MODE"
+  [ "$TARGET_MODE" = "system" ] && prepare_overlay
+  patch_userscript
+  [ "$TARGET_MODE" = "system" ] && mount_overlay
   patch_hosts
-  log "Successfully patched"
-}
-
-do_patch_lovefilm() {
-  require_root
-  log "patching target=$TARGET_DIR"
-  patch_cert_pin
-  patch_lovefilm_conf
-  patch_lovefilm_chunk
-  log "Successfully patched"
-}
-
-do_unpatch_lovefilm() {
-  require_root
-  log "unpatch started: target=$TARGET_DIR"
-  rm -f "$TARGET_CERT_DIR_LOVEFILM/fe1de658.0" 2>/dev/null || true
-  log "removed Cert pinning"
-
-  rm -f "$TARGET_CONF_LOVEFILM" 2>/dev/null || true
-  if [ -f "$TARGET_CONF_LOVEFILM.bak" ]; then
-    cat "$TARGET_CONF_LOVEFILM.bak" > "$TARGET_CONF_LOVEFILM"
-    rm -f "$TARGET_CONF_LOVEFILM.bak" 2>/dev/null || true
-    log "restored default_config"
-  fi
-
-  rm -f "$TARGET_CHUNK_LOVEFILM" 2>/dev/null || true
-  if [ -f "$TARGET_CHUNK_LOVEFILM.bak" ]; then
-    cat "$TARGET_CHUNK_LOVEFILM.bak" > "$TARGET_CHUNK_LOVEFILM"
-    rm -f "$TARGET_CHUNK_LOVEFILM.bak" 2>/dev/null || true
-    log "restored js resource"
+  close_target_app
+  if is_patched; then
+    log "Successfully patched"
   else
-    log "removed js patch"
+    log "Patch verification FAILED"
   fi
-  log "Successfully unpatched"
-}
-
-is_lovefilm_patched() {
-  cmp -s "$TARGET_CHUNK_LOVEFILM" "$PATCHER_RESOURCES_DIR/patch/chunk-0.js"
 }
 
 do_unpatch() {
   require_root
+  require_target
   log "unpatch started: target=$TARGET_DIR"
-  rm -f "$TARGET_CERT_DIR/fe1de658.0" 2>/dev/null || true
-  log "removed Cert pinning"
-  unpatch_hosts
-  if [ -f "$TARGET_DIR/default_config.json.bak" ]; then
-    cat "$TARGET_DIR/default_config.json.bak" > "$TARGET_DIR/default_config.json"
-    rm -f "$TARGET_DIR/default_config.json.bak" 2>/dev/null || true
-    log "restored default_config"
+  if [ "$TARGET_MODE" = "system" ]; then
+    if overlay_mounted; then
+      umount "$TARGET_DIR_SYSTEM" && log "Unmounted overlay"
+    fi
+    rm -rf "$OVERLAY_DIR" 2>/dev/null
+  else
+    unpatch_userscript
   fi
+  unpatch_hosts
+  close_target_app
   log "Successfully unpatched"
 }
 
-
 patch_status_log() {
-  log ""
   log "---- PATCH INFO ----"
-  log "targetAppName: $TARGET_APP_NAME"
-  log "targetAppDir: $TARGET_DIR"
-  if [ -f "$CERT_DIR/$CERT_NAME" ]; then
-    log "CA in place"
-  else
-    log "CA not found"
+  log "patcher: $SERVICE_NAME $SERVICE_VERSION (OffCore $OFFCORE_VERSION)"
+  log "target app: $TARGET_APP_ID"
+  log "target dir: ${TARGET_DIR:-not found} (${TARGET_MODE:-n/a})"
+  if [ -n "$TARGET_DIR" ]; then
+    log "app version: $(sed -n 's/.*"version" *: *"\([^"]*\)".*/\1/p' "$TARGET_DIR/appinfo.json" 2>/dev/null)"
   fi
-  log "--------"
-  log "$HOSTS_SYSTEM:
-$(cat $HOSTS_SYSTEM)"
-  log "--------"
-  log "$HOSTS_JAIL:
-$(cat $HOSTS_JAIL)"
+  [ "$TARGET_MODE" = "system" ] && { overlay_mounted && log "overlay: mounted" || log "overlay: not mounted"; }
+  if is_patched; then
+    log "user script: installed (current)"
+  elif [ -n "$TARGET_DIR" ] && [ -f "$TARGET_DIR/$USERSCRIPT_REL" ]; then
+    log "user script: present but different (other mod or old version)"
+  else
+    log "user script: not installed"
+  fi
+  if grep -qF "$HOSTS_MARK_BEGIN" "$HOSTS_SYSTEM" 2>/dev/null; then
+    log "$HOSTS_LABEL hosts block: active"
+  else
+    log "$HOSTS_LABEL hosts block: inactive"
+  fi
   log "--------"
 }

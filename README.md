@@ -1,55 +1,54 @@
-# AmazOff
+# OffCore
 
-> Patch-based customization layer for the stock Amazon app on rooted LG webOS TVs.
+> Shared library for patch-based ad-block apps for streaming apps on rooted LG webOS TVs.
+> Forked from [AmazOff](https://github.com/azoffshowy/AmazOff) by azoffshowy.
 
-![Screenshot](./Screenshot.png?raw=true)
+OffCore holds everything the "…Off" patchers have in common. A service repo
+(ZeeOff, MaxOff, …) only adds what is specific to one streaming app:
 
-## Overview
+| OffCore (this repo) | Service repo |
+|---|---|
+| TV UI: start/stop, autostart, log, help (`app/`) | `service.json`: name, ids, target app ids, help text |
+| Root scripts: install user script, overlay for system apps, hosts block, autostart (`tools/`) | `userscript/rules.js`: what to rewrite / block |
+| User script runtime: XHR / fetch / sendBeacon hooks, JSON + text rewriting, VAST/VMAP emptying, telemetry block, CSS, toast (`userscript/runtime.js`) | `hosts.block`, `theme.css`, `assets/` (logo) |
+| Build to IPK + Homebrew Channel manifest (`build/build.js`), logo generator (`build/make_logo.py`) | `tests/*.test.js` using `core/test/harness.js` |
+| Reusable GitHub workflow (`.github/workflows/service.yml`) | 10-line `.github/workflows/build.yml` |
 
-**AmazOff** is an IPK application for **rooted LG webOS TVs**. It extends the Amazon Prime Video Player with following patches applied:
-- Remove Ads (Pre-, Mid- and Endrolls)
-- Suppress telemetry
+Service repos include OffCore as a git submodule at `./core`.
 
-As a result, all launch paths—including the **remote control’s dedicated Amazon button**—will open the modified version.
+## How it works
 
-AmazOff requires **[Homebrew Channel](https://www.webosbrew.org/)** to be present and functional.
+The targeted webOS apps (`"type": "web"`) are thin launchers for a hosted web app.
+webOS WebAppManager injects `<app dir>/webOSUserScripts/userScript.js` into every page
+of such an app. `tools/patchctl.sh start` (run as root through Homebrew Channel) copies
+the service's user script there. Preinstalled apps in the read-only rootfs get a
+bind-mount overlay. Autostart re-applies the patch on boot, because app updates replace
+the folder.
 
-## Status
+The user script rewrites the app's own API traffic, e.g. it removes ad-stitched
+stream URLs from a playback response so the player falls back to the clean stream.
 
-- **Development stage:** early / experimental  
-- **Tested on:** webOS 3.x, webOS 4.x, webOS 6.5, webOS 9.x, webOS 10.x
-- **Amazon app variants:** 4.1.15, 6.3.38, 1.1.121
+## Services
 
-## WebOS < 4.0
+| Service | Patches | Repo |
+|---|---|---|
+| ZeeOff | ZEE5 (`com.zee5.app`) | [Shantil-K/ZeeOff](https://github.com/Shantil-K/ZeeOff) |
+| MaxOff | HBO Max (`com.wbd.stream`) | [Shantil-K/MaxOff](https://github.com/Shantil-K/MaxOff) |
 
-On WebOS prior to 4.0 the No-Ads patch only removes loaded Ads. Pre-Rolls from prime themself are still embedded into the stream, but can be fast-forwarded out of.
+Adding a service: see [docs/SERVICE.md](docs/SERVICE.md).
 
-## Requirements
+## Development
 
-- Rooted LG webOS TV  
-- [Homebrew Channel](https://www.webosbrew.org/)  
-- Stock Amazon Prime Video app installed  
+```
+node test/core.test.js        # runtime, build staging, shell scripts
+```
 
-## Installation
+## License
 
-Preferred installation method:
+GPL-3.0, see [LICENSE](LICENSE). OffCore is derived from AmazOff (MIT); the original
+notice is in [LICENSES/MIT-AmazOff.txt](LICENSES/MIT-AmazOff.txt).
 
-- Install the released `.ipk` using **[Device Manager for webOS](https://github.com/webosbrew/dev-manager-desktop)**
+- `app/js/spatial_navigation.js`: [js-spatial-navigation](https://github.com/luke-chang/js-spatial-navigation) by Luke Chang, MPL 2.0 (unmodified).
+- `app/js/webOSTVjs-1.2.10`: LG webOS TV library, Apache 2.0.
 
-This avoids manual packaging, signing, or SSH interaction.
-
-## Usage
-
-1. Launch **AmazOff**
-2. Run **Start Service**
-3. **Optional**: Enable Autostart
-4. **Launch Target App**: Launch the Amazon Prime Video App.
-
-Notes:
-- A successful patch is confirmed by a **toast notification** when the Amazon app is launched (Only WebOS > 4.0).
-- If the service cant be started you can check for possible fault in the **Details** page.
-
-## Development Notes
-
-Within the folder **development** you can find the applied patches to the player resources. It also contains a setup script for development as well as a script how the dev-version was then packed. Feel free to PR additional patches.
-
+Not affiliated with LG or any streaming service.
