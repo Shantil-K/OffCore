@@ -81,13 +81,15 @@ require_target() {
     die "$TARGET_APP_ID is not a web app, the user script would not load"
 }
 
+# luna-send silently does nothing when stdin is a pipe (seen on webOS 10 over
+# ssh), so every call reads from /dev/null.
 toast() {
-  luna-send -n 1 -a "$APP_ID" luna://com.webos.notification/createToast \
+  luna-send -n 1 -a "$APP_ID" luna://com.webos.notification/createToast </dev/null \
     "{\"message\":\"$1\", \"iconUrl\":\"$PATCHER_BASE_DIR/icon.png\", \"sourceId\":\"$APP_ID\"}" >/dev/null 2>&1
 }
 
 close_target_app() {
-  luna-send -n 1 luna://com.webos.applicationManager/closeByAppId \
+  luna-send -n 1 luna://com.webos.applicationManager/closeByAppId </dev/null \
     "{\"id\":\"$TARGET_APP_ID\"}" >/dev/null 2>&1 && log "Closed running $TARGET_APP_ID app"
   return 0
 }
