@@ -182,9 +182,11 @@ function main(argv) {
   console.log('staged ' + st);
   if (opt.stageOnly) return;
 
+  // --no-minify: terser strips the user script marker comment patch.sh relies on
+  // and may emit syntax Chromium 38 cannot parse.
   const ipk = path.join(opt.out, svc.id + '_' + svc.version + '_all.ipk');
   fs.rmSync(ipk, { force: true });
-  execFileSync('ares-package', ['-o', opt.out, st], { stdio: 'inherit' });
+  execFileSync('ares-package', ['--no-minify', '-o', opt.out, st], { stdio: 'inherit' });
   if (!fs.existsSync(ipk)) throw new Error('ares-package did not produce ' + ipk);
   console.log('ipk ' + ipk);
   console.log('sha256 ' + crypto.createHash('sha256').update(fs.readFileSync(ipk)).digest('hex'));
