@@ -304,7 +304,7 @@ var OffCore = (function () {
             if (res.status === 204 || res.type === 'opaque') return res;
             var ct = (res.headers && res.headers.get('content-type')) || '';
             var wanted = wantsJson(url) || wantsText(url) ||
-              (svc.emptyAdXml !== false && /xml/i.test(ct));
+              (svc.emptyAdXml !== false && /xml|text\/plain/i.test(ct));
             if (!wanted) return res;
             return res.clone().text().then(function (text) {
               var out = transformText(url, text);
